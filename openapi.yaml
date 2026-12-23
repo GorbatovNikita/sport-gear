@@ -1,0 +1,446 @@
+openapi: 3.1.0
+
+info:
+  title: SportGear Booking API
+  version: 1.0.0
+  description: |
+    REST API for booking individual pieces of sports equipment.
+
+    A physical equipment item can have at most one active booking.
+    A cancelled booking is preserved in the system and the equipment
+    becomes available for a new booking.
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+security: []
+
+tags:
+  - name: Bookings
+    description: Equipment booking operations
+
+paths:
+  /api/v1/bookings:
+    post:
+      tags:
+        - Bookings
+      summary: Create a booking
+      operationId: createBooking
+      description: |
+        Creates an active booking for a specific equipment item.
+
+        The Idempotency-Key header is required.
+        Repeating a request with the same key and identical payload
+        returns the original booking with HTTP 200.
+        Reusing the same key with a different payload returns HTTP 409.
+
+        Only one active booking per equipment item is allowed.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingRequest'
+            example:
+              equipmentId: BIKE-001
+              userEmail: alice@example.com
+      responses:
+        '201':
+          description: Booking successfully created
+          headers:
+            Location:
+              description: URI of the created booking
+              schema:
+                type: string
+                format: uri-reference
+              example: /api/v1/bookings/550e8400-e29b-41d4-a716-446655440000
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                id: 550e8400-e29b-41d4-a716-446655440000
+                equipmentId: BIKE-001
+                userEmail: alice@example.com
+                status: ACTIVE
+                createdAt: '2026-12-23T12:00:00Z'
+                cancelledAt: null
+        '200':
+          description: An identical request was already processed
+          headers:
+            Location:
+              description: URI of the original booking
+              schema:
+                type: string
+                format: uri-reference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/EquipmentNotFound'
+        '409':
+          description: Equipment is occupied or idempotency key conflict
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              examples:
+                equipmentAlreadyBooked:
+                  summary: Equipment is already booked
+                  value:
+                    type: urn:sportgear:error:equipment-already-booked
+                    title: Equipment already booked
+                    status: 409
+                    detail: Equipment BIKE-001 already has an active booking
+                    instance: /api/v1/bookings
+                idempotencyConflict:
+                  summary: Idempotency key was reused with a different request
+                  value:
+                    type: urn:sportgear:error:idempotency-conflict
+                    title: Idempotency conflict
+                    status: 409
+                    detail: The Idempotency-Key was already used with a different payload
+                    instance: /api/v1/bookings
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    get:
+      tags:
+        - Bookings
+      summary: Get a paginated list of bookings
+      operationId: getBookings
+      description: |
+        Returns bookings with optional status filtering.
+        Results are ordered by createdAt descending and id descending.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Filter bookings by status
+          schema:
+            $ref: '#/components/schemas/BookingStatus'
+        - name: page
+          in: query
+          required: false
+          description: Zero-based page number
+          schema:
+            type: integer
+            format: int32
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          required: false
+          description: Number of items per page
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 100
+            default: 10
+      responses:
+        '200':
+          description: Paginated list of bookings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingPage'
+              example:
+                content:
+                  - id: 550e8400-e29b-41d4-a716-446655440000
+                    equipmentId: BIKE-001
+                    userEmail: alice@example.com
+                    status: ACTIVE
+                    createdAt: '2026-12-23T12:00:00Z'
+                    cancelledAt: null
+                page: 0
+                size: 10
+                totalElements: 15
+                totalPages: 2
+                hasNext: true
+                hasPrevious: false
+        '400':
+          $ref: '#/components/responses/InvalidParameter'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/bookings/{id}:
+    get:
+      tags:
+        - Bookings
+      summary: Get a booking by ID
+      operationId: getBookingById
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: Booking found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '400':
+          $ref: '#/components/responses/InvalidParameter'
+        '404':
+          $ref: '#/components/responses/BookingNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/bookings/{id}/cancellations:
+    post:
+      tags:
+        - Bookings
+      summary: Cancel a booking
+      operationId: cancelBooking
+      description: |
+        Cancels an active booking.
+
+        The booking remains in the database with CANCELLED status.
+        The equipment becomes available for a new booking.
+
+        Cancelling an already cancelled booking returns HTTP 409.
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: Booking successfully cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                id: 550e8400-e29b-41d4-a716-446655440000
+                equipmentId: BIKE-001
+                userEmail: alice@example.com
+                status: CANCELLED
+                createdAt: '2026-12-23T12:00:00Z'
+                cancelledAt: '2026-12-23T13:00:00Z'
+        '400':
+          $ref: '#/components/responses/InvalidParameter'
+        '404':
+          $ref: '#/components/responses/BookingNotFound'
+        '409':
+          $ref: '#/components/responses/BookingAlreadyCancelled'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  parameters:
+    BookingId:
+      name: id
+      in: path
+      required: true
+      description: Unique booking UUID
+      schema:
+        type: string
+        format: uuid
+
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Unique key identifying a booking creation request.
+        The same key and same payload return the original booking.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+
+  schemas:
+    BookingStatus:
+      type: string
+      enum:
+        - ACTIVE
+        - CANCELLED
+
+    CreateBookingRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - equipmentId
+        - userEmail
+      properties:
+        equipmentId:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: BIKE-001
+        userEmail:
+          type: string
+          format: email
+          maxLength: 255
+          example: alice@example.com
+
+    Booking:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - equipmentId
+        - userEmail
+        - status
+        - createdAt
+        - cancelledAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        equipmentId:
+          type: string
+        userEmail:
+          type: string
+          format: email
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        createdAt:
+          type: string
+          format: date-time
+        cancelledAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+
+    BookingPage:
+      type: object
+      additionalProperties: false
+      required:
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+        - hasNext
+        - hasPrevious
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/Booking'
+        page:
+          type: integer
+          minimum: 0
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        totalElements:
+          type: integer
+          format: int64
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+        hasNext:
+          type: boolean
+        hasPrevious:
+          type: boolean
+
+    ProblemDetails:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - title
+        - status
+        - detail
+        - instance
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+
+  responses:
+    ValidationError:
+      description: Request body or required header validation failed
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: urn:sportgear:error:validation-error
+            title: Validation error
+            status: 400
+            detail: userEmail must be a valid email address
+            instance: /api/v1/bookings
+
+    InvalidParameter:
+      description: Invalid UUID, query parameter or enum value
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: urn:sportgear:error:invalid-parameter
+            title: Invalid parameter
+            status: 400
+            detail: Page size must be between 1 and 100
+            instance: /api/v1/bookings
+
+    EquipmentNotFound:
+      description: Equipment does not exist
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: urn:sportgear:error:equipment-not-found
+            title: Equipment not found
+            status: 404
+            detail: Equipment BIKE-999 does not exist
+            instance: /api/v1/bookings
+
+    BookingNotFound:
+      description: Booking does not exist
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: urn:sportgear:error:booking-not-found
+            title: Booking not found
+            status: 404
+            detail: Booking was not found
+            instance: /api/v1/bookings/550e8400-e29b-41d4-a716-446655440000
+
+    BookingAlreadyCancelled:
+      description: Booking has already been cancelled
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: urn:sportgear:error:booking-already-cancelled
+            title: Booking already cancelled
+            status: 409
+            detail: This booking has already been cancelled
+            instance: /api/v1/bookings/550e8400-e29b-41d4-a716-446655440000/cancellations
+
+    InternalError:
+      description: Unexpected internal server error
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: urn:sportgear:error:internal-error
+            title: Internal server error
+            status: 500
+            detail: An unexpected internal error occurred
+            instance: /api/v1/bookings
