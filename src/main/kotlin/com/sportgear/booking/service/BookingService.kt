@@ -32,7 +32,6 @@ class BookingService(
 
         val fingerprint = calculateFingerprint(request)
 
-        // Проверяем, использовался ли ключ ранее.
         val existing = bookingRepository.findByIdempotencyKey(idempotencyKey)
 
         if (existing != null) {
@@ -46,12 +45,10 @@ class BookingService(
             )
         }
 
-        // Проверяем существование оборудования.
         if (!bookingRepository.equipmentExists(request.equipmentId)) {
             throw EquipmentNotFoundException(request.equipmentId)
         }
 
-        // Формируем бронирование.
         val booking = Booking(
             id = UUID.randomUUID(),
             equipmentId = request.equipmentId,
@@ -63,7 +60,6 @@ class BookingService(
             requestFingerprint = fingerprint
         )
 
-        // Пытаемся сохранить бронирование.
         val inserted = bookingRepository.insertIfPossible(booking)
 
         if (inserted != null) {
@@ -73,8 +69,6 @@ class BookingService(
             )
         }
 
-        // Проверяем, не создал ли конкурентный запрос запись
-        // с тем же ключом идемпотентности.
         val concurrentExisting =
             bookingRepository.findByIdempotencyKey(idempotencyKey)
 
@@ -90,7 +84,6 @@ class BookingService(
             )
         }
 
-        // Если ключ не занят, оборудование уже забронировано.
         throw EquipmentAlreadyBookedException(request.equipmentId)
     }
 
